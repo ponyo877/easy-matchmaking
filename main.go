@@ -10,12 +10,13 @@ import (
 
 	"github.com/ponyo877/easy-matchmaking/entity"
 	"github.com/ponyo877/easy-matchmaking/notify"
+	"github.com/ponyo877/easy-matchmaking/ondemand"
 	"golang.org/x/net/websocket"
 )
 
 var (
-	port    = flag.Int("port", 8000, "The server port")
-	session = entity.NewSession[*entity.User]()
+	port = flag.Int("port", 8000, "The server port (ignored when started by a systemd socket)")
+	idle = flag.Duration("idle", time.Minute, "Exit after this long without connections when started by a systemd socket")
 )
 
 type ReqMsg struct {
@@ -34,51 +35,39 @@ func NewResMsg(roomID, userID string, createdAt time.Time) *ResMsg {
 	return &ResMsg{"MATCH", roomID, userID, createdAt}
 }
 
-func matchmaking() {
-	for {
-		if session.CanMatch() {
-			now := time.Now()
-			roomID := entity.NewHash(now).String()
-			p1, _ := session.Dequeue()
-			p2, _ := session.Dequeue()
-
-			writeMessage(p1.Conn(), NewResMsg(roomID, p2.ID(), now))
-			writeMessage(p2.Conn(), NewResMsg(roomID, p1.ID(), now))
-			log.Printf("Matched!: %s vs %s", p1.ID(), p2.ID())
-			continue
-		}
-	}
-
+func match(p1, p2 *entity.User) {
+	now := time.Now()
+	roomID := entity.NewHash(now).String()
+	writeMessage(p1.Conn(), NewResMsg(roomID, p2.ID(), now))
+	writeMessage(p2.Conn(), NewResMsg(roomID, p1.ID(), now))
+	log.Printf("Matched!: %s vs %s", p1.ID(), p2.ID())
 }
 
-func websocketConnection(session *entity.Session[*entity.User]) func(ws *websocket.Conn) {
-	return func(ws *websocket.Conn) {
-		notifySlack()
-		readMessage(ws, session)
+func notifySlack(endpoint string) {
+	if endpoint == "" {
+		return
+	}
+	if err := notify.NewSlack(endpoint).Notify("<!here> Server started!"); err != nil {
+		log.Println("Error notifying slack:", err.Error())
 	}
 }
 
-func notifySlack() {
-	endpoint := os.Getenv("SLACK_WEBHOOK_ENDPOINT")
-	slack := notify.NewSlack(endpoint)
-	_ = slack.Notify("<!here> Server started!")
-}
-
-func readMessage(ws *websocket.Conn, session *entity.Session[*entity.User]) {
-	mine := &entity.User{}
+func readMessages(ws *websocket.Conn, lobby *entity.Lobby[*entity.User]) {
+	var mine *entity.User
 	for {
 		var req ReqMsg
 		if err := websocket.JSON.Receive(ws, &req); err != nil {
 			log.Printf("Receive failed: %s; closing connection...", err.Error())
-			if err = ws.Close(); err != nil {
-				log.Println("Error closing connection:", err.Error())
-			}
-			session.Remove(mine)
-			break
+			lobby.Leave(mine)
+			return
 		}
+		// 同じ接続から続けて届いたときは、自分自身とマッチしないように前の登録と入れ替える
+		lobby.Leave(mine)
 		mine = entity.NewUser(ws, req.UserID, req.CreatedAt)
-		session.Add(mine)
-		log.Printf("New entry: %s, from %s\n", req.UserID, ws.Request().RemoteAddr)
+		log.Printf("New entry: %s", req.UserID)
+		if opponent, ok := lobby.Join(mine); ok {
+			match(opponent, mine)
+		}
 	}
 }
 
@@ -88,14 +77,27 @@ func writeMessage(ws *websocket.Conn, res *ResMsg) {
 	}
 }
 
+func newHandler(endpoint string) http.Handler {
+	lobby := &entity.Lobby[*entity.User]{}
+	mux := http.NewServeMux()
+	mux.Handle("/matchmaking", websocket.Server{Handler: func(ws *websocket.Conn) {
+		// 通知が遅くても相手探しは待たせない。終了前に送り切るため、接続を閉じたあとに完了を待つ
+		notified := make(chan struct{})
+		go func() {
+			defer close(notified)
+			notifySlack(endpoint)
+		}()
+		readMessages(ws, lobby)
+		ws.Close()
+		<-notified
+	}})
+	return mux
+}
+
 func main() {
 	flag.Parse()
-	go matchmaking()
-	http.HandleFunc("/matchmaking", func(w http.ResponseWriter, req *http.Request) {
-		websocket.Server{Handler: websocket.Handler(websocketConnection(session))}.ServeHTTP(w, req)
-	})
-	log.Printf("Server listening on port %d", *port)
-	if err := http.ListenAndServe(fmt.Sprintf(":%d", *port), nil); err != nil {
+	handler := newHandler(os.Getenv("SLACK_WEBHOOK_ENDPOINT"))
+	if err := ondemand.Serve(fmt.Sprintf(":%d", *port), handler, *idle); err != nil {
 		log.Fatal(err)
 	}
 }

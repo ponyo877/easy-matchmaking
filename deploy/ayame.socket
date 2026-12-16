@@ -1,0 +1,12 @@
+[Unit]
+Description=ayame's address; starts the signaling server on the first connection
+
+[Socket]
+ListenStream=/run/p2p/signaling.sock
+SocketGroup=www-data
+SocketMode=0660
+DirectoryMode=0755
+Service=ayame-proxy.service
+
+[Install]
+WantedBy=sockets.target

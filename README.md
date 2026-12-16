@@ -27,3 +27,11 @@ Connected (press CTRL+C to quit)
 | KEY | Description |
 | --- | --- |
 |SLACK_WEBHOOK_ENDPOINT| If you specify a Slack webhook endpoint, a message will be delivered when a user enters.|
+
+# Deploy
+`deploy/` has systemd units that start the server on the first connection and stop it one minute after the last one, so it uses no memory or CPU while nobody is waiting. The units for [OpenAyame](https://github.com/OpenAyame/ayame) (the signaling server used after matching) do the same with `systemd-socket-proxyd`, without changes to ayame itself.
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o easy-matchmaking .
+# on the server: /opt/p2p/{easy-matchmaking,ayame}, /etc/p2p/easy-matchmaking.env, /etc/p2p/ayame.ini, /etc/systemd/system/*.{socket,service}
+sudo systemctl enable --now easy-matchmaking.socket ayame.socket
+```
