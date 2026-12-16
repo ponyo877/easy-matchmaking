@@ -1,0 +1,17 @@
+[Unit]
+Description=OpenAyame WebRTC signaling server
+StopWhenUnneeded=yes
+
+[Service]
+ExecStart=/opt/p2p/ayame -C /etc/p2p/ayame.ini
+# 待ち受けを始めてから proxy を起動する
+ExecStartPost=/bin/sh -c 'for i in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:3000/ && exit 0; sleep 0.1; done; exit 1'
+Environment=GOMAXPROCS=1
+DynamicUser=yes
+# ログは PrivateTmp の中に書き、終了時に消す
+WorkingDirectory=/tmp
+MemoryMax=64M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

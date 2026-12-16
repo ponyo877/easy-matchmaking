@@ -1,0 +1,15 @@
+[Unit]
+Description=easy-matchmaking (exits when nobody is connected)
+Requires=easy-matchmaking.socket
+After=easy-matchmaking.socket
+
+[Service]
+ExecStart=/opt/p2p/easy-matchmaking
+EnvironmentFile=/etc/p2p/easy-matchmaking.env
+Environment=GOMAXPROCS=1
+DynamicUser=yes
+MemoryMax=64M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

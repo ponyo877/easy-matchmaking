@@ -1,0 +1,12 @@
+[Unit]
+Description=Forward ayame.socket to ayame, and exit when nobody is connected
+Requires=ayame.service ayame.socket
+After=ayame.service ayame.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=60s 127.0.0.1:3000
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
